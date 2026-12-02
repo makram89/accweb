@@ -30,7 +30,7 @@ func handleEvent(data event.Eventer) {
 			return
 		}
 
-		list := i.AccCfg.Entrylist
+		list := i.RunAccCfg().Entrylist
 
 		if i.Cfg.Settings.EnableGlobalEntrylist {
 			prepareEntrylist(&list)

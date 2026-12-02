@@ -8,6 +8,7 @@
             <field type="number" :label="$t('timemultiplier_label')" v-model="session.timeMultiplier"></field>
         </div>
         <selection :label="$t('type_label')" :options="types" v-model="session.sessionType"></selection>
+        <checkbox v-if="session.sessionType === 'R'" :label="$t('reverse_grid_label')" v-model="session.reverseGrid"></checkbox>
         <button v-on:click="$emit('remove', session.index)"><i class="fas fa-ban"></i> {{$t("remove_button")}}</button>
     </div>
 </template>
@@ -15,9 +16,10 @@
 <script>
 import field from "../field.vue";
 import selection from "../selection.vue";
+import checkbox from "../checkbox.vue";
 
 export default {
-    components: {field, selection},
+    components: {field, selection, checkbox},
     props: ["session"],
     data() {
     	  return {
@@ -51,6 +53,7 @@ export default {
         "type_label": "Type",
         "sessiondurationminutes_label": "Session duration minutes",
         "remove_button": "Remove session",
+        "reverse_grid_label": "Reverse grid race (server restarts before this race, drivers must rejoin; use a long pre-race waiting time)",
         "Race": "Race",
         "Qualifying": "Qualifying",
         "Practice": "Practice"

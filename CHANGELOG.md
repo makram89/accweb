@@ -1,5 +1,8 @@
 # Changelog
 
+## Unreleased
+* feat: reverse grid race option per race session.
+
 ## 1.27.0
 * Some ui improvements. [#291](https://github.com/assetto-corsa-web/accweb/pull/291)
 * feat: global entry list and global ban list. [#291](https://github.com/assetto-corsa-web/accweb/pull/291)
