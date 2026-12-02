@@ -1019,6 +1019,13 @@ const docTemplate = `{
                 },
                 "enableGlobalEntrylist": {
                     "type": "boolean"
+                },
+                "reverseGridSessions": {
+                    "description": "ReverseGridSessions holds the indices into event.json sessions of the reverse grid races.",
+                    "type": "array",
+                    "items": {
+                        "type": "integer"
+                    }
                 }
             }
         },
