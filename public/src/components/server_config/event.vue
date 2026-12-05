@@ -89,7 +89,8 @@ export default {
                     dayOfWeekend: data[i].dayOfWeekend,
                     timeMultiplier: data[i].timeMultiplier,
                     sessionType: data[i].sessionType,
-                    sessionDurationMinutes: data[i].sessionDurationMinutes
+                    sessionDurationMinutes: data[i].sessionDurationMinutes,
+                    reverseGrid: false
                 });
                 this.sessionIndex++;
             }
@@ -127,6 +128,22 @@ export default {
 
             return sessions;
         },
+        setReverseGridSessions(indices) {
+            for(let i = 0; i < this.sessions.length; i++) {
+                this.sessions[i].reverseGrid = indices.indexOf(i) !== -1;
+            }
+        },
+        getReverseGridSessions() {
+            let indices = [];
+
+            for(let i = 0; i < this.sessions.length; i++) {
+                if(this.sessions[i].sessionType === "R" && this.sessions[i].reverseGrid) {
+                    indices.push(i);
+                }
+            }
+
+            return indices;
+        },
         addSession() {
             this.sessions.push({
                 index: this.sessionIndex,
@@ -134,7 +151,8 @@ export default {
                 dayOfWeekend: 1,
                 timeMultiplier: 1,
                 sessionType: "P",
-                sessionDurationMinutes: 7
+                sessionDurationMinutes: 7,
+                reverseGrid: false
             });
             this.sessionIndex++;
         },
@@ -146,7 +164,8 @@ export default {
                     dayOfWeekend: 1,
                     timeMultiplier: 1,
                     sessionType: "P",
-                    sessionDurationMinutes: 7
+                    sessionDurationMinutes: 7,
+                    reverseGrid: false
                 });
             }
 
@@ -156,7 +175,8 @@ export default {
                 dayOfWeekend: 2,
                 timeMultiplier: 1,
                 sessionType: "Q",
-                sessionDurationMinutes: 15
+                sessionDurationMinutes: 15,
+                reverseGrid: false
             });
 
             this.sessions.push({
@@ -165,7 +185,8 @@ export default {
                 dayOfWeekend: 3,
                 timeMultiplier: 1,
                 sessionType: "R",
-                sessionDurationMinutes: 30
+                sessionDurationMinutes: 30,
+                reverseGrid: false
             });
         },
         removeSession(index) {

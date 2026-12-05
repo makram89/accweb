@@ -68,6 +68,7 @@ export default {
                 this.$refs.basic.setData(r.data.acc.configuration);
                 this.$refs.settings.setData(r.data.acc.settings);
                 this.$refs.event.setData(r.data.acc.event);
+                this.$refs.event.setReverseGridSessions(r.data.accWeb.reverseGridSessions || []);
                 this.$refs.eventrules.setData(r.data.acc.eventRules);
                 this.$refs.entrylist.setData(r.data.acc.entrylist);
                 this.$refs.bop.setData(r.data.acc.bop);
@@ -76,6 +77,7 @@ export default {
         },
         save() {
             let accWeb = this.$refs.accweb.getData();
+            accWeb.reverseGridSessions = this.$refs.event.getReverseGridSessions();
             let configuration = this.$refs.basic.getData();
             let settings = this.$refs.settings.getData();
             let event = this.$refs.event.getData();
