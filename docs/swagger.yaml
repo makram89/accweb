@@ -141,6 +141,11 @@ definitions:
         type: boolean
       enableGlobalEntrylist:
         type: boolean
+      reverseGridSessions:
+        description: ReverseGridSessions holds the indices into event.json sessions of the reverse grid races.
+        items:
+          type: integer
+        type: array
     type: object
   instance.AccwebGlobalBanEntryJson:
     properties:
