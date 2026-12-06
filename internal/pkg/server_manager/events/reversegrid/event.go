@@ -1,5 +1,6 @@
-// Package reversegrid restarts an ACC server into race-only segments so that races marked as reverse grid
-// start from the reversed qualifying grid.
+// Package reversegrid restarts an ACC server into segments so that races marked as reverse grid start from the
+// reversed qualifying grid. A segment that starts with a race gets a short filler Practice in front (ACC needs a
+// non-race session); the filler is not a stored session.
 package reversegrid
 
 import (
@@ -31,14 +32,16 @@ type action struct {
 	run      *instance.AccConfigFiles
 	from, to int
 	rest     bool
+	filler   int // 1 if run starts with a filler session, else 0
 }
 
 // state is the reverse grid state of one server.
 type state struct {
 	segment  bool // a segment accweb started is running
 	from, to int  // stored session range of the running list (segment only)
+	filler   int  // 1 if the running list starts with a filler Practice that is not a stored session
 	rest     bool // the running segment is a rest segment
-	index    int  // local index into the running list, -1 before the first session
+	index    int  // local index into the running list (filler included), -1 before the first session
 	snapshot map[int]event.EventCarState
 	raced    bool
 	pending  *action
@@ -110,10 +113,16 @@ func onSessionChanged(id string, dt event.EventInstanceLiveSessionChanged) {
 		if st.segment {
 			from, to = st.from, st.to
 		}
-		st.index = advanceSession(sessions[from:to], st.index, dt.Session)
+		running := sessions[from:to]
+		if st.filler > 0 {
+			running = append([]instance.SessionSettings{{SessionType: "P"}}, running...)
+		}
+		st.index = advanceSession(running, st.index, dt.Session)
 
-		k := from + st.index
-		if st.index <= 0 || st.pending != nil || !isMarked(i, k) {
+		// k is the stored index; it is below from for the filler. The first stored session of the running list
+		// (k == from) is the one accweb started it for, so it never starts another restart.
+		k := from + st.index - st.filler
+		if k <= from || st.pending != nil || !isMarked(i, k) {
 			return
 		}
 
@@ -130,7 +139,7 @@ func onSessionChanged(id string, dt event.EventInstanceLiveSessionChanged) {
 		}
 
 		run := instance.SegmentAccCfg(i.AccCfg, k, k+1, grid)
-		st.pending = &action{run: &run, from: k, to: k + 1}
+		st.pending = &action{run: &run, from: k, to: k + 1, filler: fillerOf(run, k, k+1)}
 		l.Info("restarting server for reverse grid race")
 		goStop(i)
 	})
@@ -160,7 +169,7 @@ func onStopped(id string) {
 		if p.run == nil {
 			delete(states, id)
 		} else {
-			st.segment, st.from, st.to, st.rest = true, p.from, p.to, p.rest
+			st.segment, st.from, st.to, st.rest, st.filler = true, p.from, p.to, p.rest, p.filler
 			st.index, st.raced, st.pending = -1, false, nil
 		}
 
@@ -197,12 +206,17 @@ func nextSegment(i *instance.Instance, st *state) *action {
 	if isMarked(i, k) {
 		if grid, changed := instance.ReverseGrid(qualifying); changed {
 			run := instance.SegmentAccCfg(i.AccCfg, k, k+1, grid)
-			return &action{run: &run, from: k, to: k + 1}
+			return &action{run: &run, from: k, to: k + 1, filler: fillerOf(run, k, k+1)}
 		}
 	}
 
 	run := instance.SegmentAccCfg(i.AccCfg, k, len(sessions), qualifying)
-	return &action{run: &run, from: k, to: len(sessions), rest: true}
+	return &action{run: &run, from: k, to: len(sessions), rest: true, filler: fillerOf(run, k, len(sessions))}
+}
+
+// fillerOf returns how many sessions SegmentAccCfg added in front of the stored sessions [from:to].
+func fillerOf(run instance.AccConfigFiles, from, to int) int {
+	return len(run.Event.Sessions) - (to - from)
 }
 
 func isMarked(i *instance.Instance, k int) bool {
