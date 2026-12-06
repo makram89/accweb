@@ -72,6 +72,8 @@ type AccWebSettingsJson struct {
 	AdvWindowsCfg         *AccWebAdvWindowsSettingsJson `json:"advWindowsCfg"`
 	EnableGlobalEntrylist bool                          `json:"enableGlobalEntrylist"`
 	EnableGlobalBanlist   bool                          `json:"enableGlobalBanlist"`
+	// ReverseGridSessions holds the indices into event.json sessions of the reverse grid races.
+	ReverseGridSessions []int `json:"reverseGridSessions,omitempty"`
 }
 
 type AccWebAdvWindowsSettingsJson struct {

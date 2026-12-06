@@ -37,6 +37,10 @@ var (
 	ErrInvalidCoreAffinity = errors.New("invalid core affinity value")
 	ErrInvalidCpuPriority  = errors.New("invalid cpu priority value")
 
+	// ErrInvalidReverseGridSession is returned when a reverse grid mark is not on a race session with a
+	// qualifying session before it.
+	ErrInvalidReverseGridSession = errors.New("reverse grid race needs a race session with a qualifying session before it")
+
 	outputFiltersEr = []*regexp.Regexp{
 		regexp.MustCompile(`^==ERR: onCarUpdate \(\d+?\): timestamp is \d+? ms in the future`),
 		regexp.MustCompile(`^Server was running late for \d step\(s\), not enough CPU power`),
@@ -55,19 +59,49 @@ type Instance struct {
 	cmdOut io.ReadCloser
 
 	lock sync.Mutex
+
+	// run is the segment config of the current start, nil for the stored config.
+	run     *AccConfigFiles
+	runLock sync.Mutex
 }
 
 func (s *Instance) GetID() string {
 	return s.Cfg.ID
 }
 
+// Start starts the ACC server with the stored config.
 func (s *Instance) Start() error {
+	return s.start(nil)
+}
+
+// StartWithAccCfg starts the ACC server like Start, but writes cfg/event.json and cfg/entrylist.json from run.
+func (s *Instance) StartWithAccCfg(run AccConfigFiles) error {
+	return s.start(&run)
+}
+
+// RunAccCfg returns the config of the current start: the segment config if set, else AccCfg.
+func (s *Instance) RunAccCfg() AccConfigFiles {
+	s.runLock.Lock()
+	defer s.runLock.Unlock()
+
+	if s.run != nil {
+		return *s.run
+	}
+
+	return s.AccCfg
+}
+
+func (s *Instance) start(run *AccConfigFiles) error {
 	s.lock.Lock()
 	defer s.lock.Unlock()
 
 	if s.IsRunning() {
 		return ErrServerCantBeRunning
 	}
+
+	s.runLock.Lock()
+	s.run = run
+	s.runLock.Unlock()
 
 	if err := s.prepareInstanceDir(); err != nil {
 		return err
@@ -142,6 +176,28 @@ func (s *Instance) CanSaveSettings(aw AccWebSettingsJson, ac AccConfigFiles) err
 
 		if _, ok := CpuPriorities[int(s.Cfg.Settings.AdvWindowsCfg.CpuPriority)]; !ok {
 			return ErrInvalidCpuPriority
+		}
+	}
+
+	return checkReverseGridSessions(aw.ReverseGridSessions, ac.Event.Sessions)
+}
+
+// checkReverseGridSessions checks that every mark points to a race session with a qualifying session before it.
+func checkReverseGridSessions(marks []int, sessions []SessionSettings) error {
+	for _, idx := range marks {
+		if idx < 0 || idx >= len(sessions) || sessions[idx].SessionType != "R" {
+			return fmt.Errorf("%w: session %d", ErrInvalidReverseGridSession, idx)
+		}
+
+		hasQualifying := false
+		for _, prev := range sessions[:idx] {
+			if prev.SessionType == "Q" {
+				hasQualifying = true
+				break
+			}
+		}
+		if !hasQualifying {
+			return fmt.Errorf("%w: session %d", ErrInvalidReverseGridSession, idx)
 		}
 	}
 
@@ -321,6 +377,22 @@ func (s *Instance) prepareInstanceDir() error {
 		}
 	}
 
+	s.runLock.Lock()
+	run := s.run
+	s.runLock.Unlock()
+
+	if run == nil {
+		return nil
+	}
+
+	cfgDir := path.Join(s.Path, accCfgDir)
+	if err := helper.SaveToPath(cfgDir, eventJsonName, &run.Event); err != nil {
+		return fmt.Errorf("writing segment event config: %w", err)
+	}
+	if err := helper.SaveToPath(cfgDir, entrylistJsonName, &run.Entrylist); err != nil {
+		return fmt.Errorf("writing segment entrylist config: %w", err)
+	}
+
 	return nil
 }
 
@@ -360,9 +432,11 @@ func (s *Instance) prepareCmdLogHandler() error {
 		return err
 	}
 
+	out := s.cmdOut
+
 	go func() {
 		// Raw reader from process stdout
-		raw := bufio.NewReader(s.cmdOut)
+		raw := bufio.NewReader(out)
 
 		// Detect UTF-16 LE BOM (0xFF 0xFE)
 		isUtf16 := false
