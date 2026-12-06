@@ -71,11 +71,30 @@ func ReverseGrid(grid []GridCar) (reversed []GridCar, changed bool) {
 	return reversed, timed >= 2
 }
 
+// FillerPracticeMinutes is the length of the Practice that SegmentAccCfg puts before a segment starting with a race.
+const FillerPracticeMinutes = 1
+
 // SegmentAccCfg returns the runtime config of a segment: the stored sessions [from:to] and the stored
 // entrylist with defaultGridPosition set from grid. base is not modified.
+//
+// ACC refuses a config without a non-race session ("There must be at least one non-Race-Session configured"),
+// so a segment whose first session is a race gets a short Practice in front of it, with the time settings of
+// that race. A Practice is used on purpose: a Qualifying would make ACC build the grid from it and ignore
+// defaultGridPosition. Segments that start with P or Q are left as stored.
 func SegmentAccCfg(base AccConfigFiles, from, to int, grid []GridCar) AccConfigFiles {
 	run := base
-	run.Event.Sessions = append([]SessionSettings{}, base.Event.Sessions[from:to]...)
+	stored := base.Event.Sessions[from:to]
+	run.Event.Sessions = make([]SessionSettings, 0, len(stored)+1)
+	if len(stored) > 0 && stored[0].SessionType == "R" {
+		run.Event.Sessions = append(run.Event.Sessions, SessionSettings{
+			HourOfDay:              stored[0].HourOfDay,
+			DayOfWeekend:           stored[0].DayOfWeekend,
+			TimeMultiplier:         stored[0].TimeMultiplier,
+			SessionType:            "P",
+			SessionDurationMinutes: FillerPracticeMinutes,
+		})
+	}
+	run.Event.Sessions = append(run.Event.Sessions, stored...)
 
 	var entries []EntrySettings
 	if base.Entrylist.Entries != nil {

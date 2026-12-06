@@ -113,15 +113,20 @@ func (r *recorder) install(t *testing.T) {
 }
 
 // describe renders a segment config: the stored session indices (session duration = 10 + index) and the
-// player IDs by defaultGridPosition.
+// player IDs by defaultGridPosition. A leading "F" marks the filler Practice.
 func describe(run instance.AccConfigFiles) string {
 	var idx []int
-	for _, s := range run.Event.Sessions {
+	filler := ""
+	for k, s := range run.Event.Sessions {
+		if k == 0 && s.SessionType == "P" && s.SessionDurationMinutes == instance.FillerPracticeMinutes {
+			filler = "F" // 1 minute Practice put in front by SegmentAccCfg
+			continue
+		}
 		idx = append(idx, s.SessionDurationMinutes-10)
 	}
-	rng := fmt.Sprintf("[%d]", idx[0])
+	rng := fmt.Sprintf("%s[%d]", filler, idx[0])
 	if len(idx) > 1 {
-		rng = fmt.Sprintf("[%d..%d]", idx[0], idx[len(idx)-1])
+		rng = fmt.Sprintf("%s[%d..%d]", filler, idx[0], idx[len(idx)-1])
 	}
 	type pp struct {
 		pos int
@@ -142,7 +147,8 @@ func describe(run instance.AccConfigFiles) string {
 }
 
 // ---- event DSL ----
-// "Q->R" / "Q->R:B" (snapshot B) / "->R" (first line after boot) / "phase" / "reset" / "stopped"; "@B" targets server B.
+// "Q->R" / "Q->R:B" (snapshot B) / "->R" (first line after boot) / "phase" (race phase "session") /
+// "pphase" (the same for Practice) / "reset" / "stopped"; "@B" targets server B.
 
 func eib(id string) event.EventInstanceBase {
 	return event.NewEventInstanceBase(id, "srv", "monza", 9232, 9231, 0)
@@ -163,6 +169,9 @@ func buildEvent(step string, ids map[string]string) event.Eventer {
 	case step == "phase":
 		return event.NewEventInstanceLive(eb("instance_live_session_phase_changed"), eib(id),
 			event.EventInstanceLiveSessionPhaseChanged{Session: "Race", Phase: "session", Remaining: 100})
+	case step == "pphase":
+		return event.NewEventInstanceLive(eb("instance_live_session_phase_changed"), eib(id),
+			event.EventInstanceLiveSessionPhaseChanged{Session: "Practice", Phase: "session", Remaining: 100})
 	case step == "reset":
 		return event.NewEventInstanceLive(eb("instance_live_reseting_race_weekend"), eib(id),
 			event.EventInstanceLiveResetingRaceWeekend{Live: snapshots["race"]})
@@ -249,27 +258,45 @@ func TestS6_TriggerSessionChange(t *testing.T) {
 		warn   bool
 	}{
 		{"standard", "Q R R*", []string{"Q->R", "R->R", "stopped"},
-			[]string{"1:Stop", "2:Seg([2] " + revA + ")"}, false},
+			[]string{"1:Stop", "2:Seg(F[2] " + revA + ")"}, false},
 		{"right after qualifying", "Q R*", []string{"Q->R", "stopped"},
-			[]string{"0:Stop", "1:Seg([1] " + revA + ")"}, false},
+			[]string{"0:Stop", "1:Seg(F[1] " + revA + ")"}, false},
 		{"with practice", "P Q R R* R", []string{"P->Q", "Q->R", "R->R", "stopped"},
-			[]string{"2:Stop", "3:Seg([3] " + revA + ")"}, false},
+			[]string{"2:Stop", "3:Seg(F[3] " + revA + ")"}, false},
 		{"boot line tolerated", "Q R R*", []string{"->Q", "Q->R", "R->R", "stopped"},
-			[]string{"2:Stop", "3:Seg([2] " + revA + ")"}, false},
+			[]string{"2:Stop", "3:Seg(F[2] " + revA + ")"}, false},
 		{"two qualifyings", "Q Q R*", []string{"Q->Q", "Q->R:B", "stopped"},
-			[]string{"1:Stop", "2:Seg([2] " + revB + ")"}, false},
+			[]string{"1:Stop", "2:Seg(F[2] " + revB + ")"}, false},
 		{"next weekend", "Q R R*", []string{"Q->R:one", "R->R", "reset", "Q->R", "R->R", "stopped"},
-			[]string{"4:Stop", "5:Seg([2] " + revA + ")"}, false},
+			[]string{"4:Stop", "5:Seg(F[2] " + revA + ")"}, false},
 		{"no marks", "Q R R", []string{"Q->R", "R->R", "stopped"}, []string{}, false},
 		{"order unchanged", "Q R R*", []string{"Q->R:one", "R->R", "stopped"}, []string{}, false},
 		// accweb restarted mid-weekend: the tracker starts at -1, so two R->R lines reach the marked race
 		{"no snapshot", "Q R R*", []string{"R->R", "R->R", "stopped"}, []string{}, true},
 		{"first session of a segment", "Q R R*", []string{"Q->R", "R->R", "stopped", "->R", "stopped"},
-			[]string{"1:Stop", "2:Seg([2] " + revA + ")"}, false},
+			[]string{"1:Stop", "2:Seg(F[2] " + revA + ")"}, false},
 		{"RG in rest segment", "Q R R* R R*",
 			[]string{"Q->R", "R->R", "stopped", "phase", "reset", "stopped", "->R", "R->R", "stopped"},
-			[]string{"1:Stop", "2:Seg([2] " + revA + ")", "4:Stop", "5:Seg([3..4] " + nrmA + ")",
-				"7:Stop", "8:Seg([4] " + revA + ")"}, false},
+			[]string{"1:Stop", "2:Seg(F[2] " + revA + ")", "4:Stop", "5:Seg(F[3..4] " + nrmA + ")",
+				"7:Stop", "8:Seg(F[4] " + revA + ")"}, false},
+		// the filler Practice rolls into the segment race: that is no new restart
+		{"filler Practice to race, no second restart", "Q R R*",
+			[]string{"Q->R", "R->R", "stopped", "->P", "P->R", "pphase", "phase"},
+			[]string{"1:Stop", "2:Seg(F[2] " + revA + ")"}, false},
+		// the next stored session (2) is marked too: P->R must not be taken for it
+		{"filler Practice to race, next session marked", "Q R* R*",
+			[]string{"Q->R", "stopped", "->P", "P->R"},
+			[]string{"0:Stop", "1:Seg(F[1] " + revA + ")"}, false},
+		// stored index after Practice -> Race: the marked race is stored index 4, local index 2 (filler + 3 + 4)
+		{"stored indexes after filler Practice to race", "Q R R* R R*",
+			[]string{"Q->R", "R->R", "stopped", "phase", "reset", "stopped", "->P", "P->R", "R->R", "stopped"},
+			[]string{"1:Stop", "2:Seg(F[2] " + revA + ")", "4:Stop", "5:Seg(F[3..4] " + nrmA + ")",
+				"8:Stop", "9:Seg(F[4] " + revA + ")"}, false},
+		// a rest segment without filler (starts with Q) keeps working as before
+		{"rest segment starting with Q", "Q R* Q R R*",
+			[]string{"Q->R", "stopped", "phase", "reset", "stopped", "->Q", "Q->R", "R->R", "stopped"},
+			[]string{"0:Stop", "1:Seg(F[1] " + revA + ")", "3:Stop", "4:Seg([2..4] " + nrmA + ")",
+				"7:Stop", "8:Seg(F[4] " + revA + ")"}, false},
 	}
 
 	for _, tc := range tests {
@@ -293,26 +320,37 @@ func TestS7_RestartLifecycle(t *testing.T) {
 		want     []string
 		startErr error
 	}{
-		{"standard", "Q R R*", std, []string{"Stop", "Seg([2] " + revA + ")", "Stop", "Start"}, nil},
+		{"standard", "Q R R*", std, []string{"Stop", "Seg(F[2] " + revA + ")", "Stop", "Start"}, nil},
 		{"two RG races", "Q R R* R R*",
 			[]string{"Q->R", "R->R", "stopped", "phase", "reset", "stopped", "->R", "R->R", "stopped", "phase", "reset", "stopped"},
-			[]string{"Stop", "Seg([2] " + revA + ")", "Stop", "Seg([3..4] " + nrmA + ")", "Stop",
-				"Seg([4] " + revA + ")", "Stop", "Start"}, nil},
+			[]string{"Stop", "Seg(F[2] " + revA + ")", "Stop", "Seg(F[3..4] " + nrmA + ")", "Stop",
+				"Seg(F[4] " + revA + ")", "Stop", "Start"}, nil},
+		{"two RG races with filler Practice lines", "Q R R* R R*",
+			[]string{"Q->R", "R->R", "stopped", "->P", "P->R", "pphase", "phase", "reset", "stopped", "->P", "P->R",
+				"R->R", "stopped", "->P", "P->R", "phase", "reset", "stopped"},
+			[]string{"Stop", "Seg(F[2] " + revA + ")", "Stop", "Seg(F[3..4] " + nrmA + ")", "Stop",
+				"Seg(F[4] " + revA + ")", "Stop", "Start"}, nil},
+		{"rest segment after the RG race", "Q R R* R",
+			[]string{"Q->R", "R->R", "stopped", "->P", "P->R", "phase", "reset", "stopped"},
+			[]string{"Stop", "Seg(F[2] " + revA + ")", "Stop", "Seg(F[3] " + nrmA + ")"}, nil},
+		{"filler Practice phase does not count as race", "Q R R*",
+			[]string{"Q->R", "R->R", "stopped", "->P", "pphase", "reset"},
+			[]string{"Stop", "Seg(F[2] " + revA + ")"}, nil},
 		{"RG races back to back", "Q R* R*",
 			[]string{"Q->R", "stopped", "phase", "reset", "stopped", "phase", "reset", "stopped"},
-			[]string{"Stop", "Seg([1] " + revA + ")", "Stop", "Seg([2] " + revA + ")", "Stop", "Start"}, nil},
+			[]string{"Stop", "Seg(F[1] " + revA + ")", "Stop", "Seg(F[2] " + revA + ")", "Stop", "Start"}, nil},
 		{"new qualifying in rest", "Q R* Q R*",
 			[]string{"Q->R:A", "stopped", "phase", "reset", "stopped", "->Q", "Q->R:B", "stopped", "phase", "reset", "stopped"},
-			[]string{"Stop", "Seg([1] " + revA + ")", "Stop", "Seg([2..3] " + nrmA + ")", "Stop",
-				"Seg([3] " + revB + ")", "Stop", "Start"}, nil},
+			[]string{"Stop", "Seg(F[1] " + revA + ")", "Stop", "Seg([2..3] " + nrmA + ")", "Stop",
+				"Seg(F[3] " + revB + ")", "Stop", "Start"}, nil},
 		{"duplicate line", "Q R R*", []string{"Q->R", "R->R", "R->R", "stopped"},
-			[]string{"Stop", "Seg([2] " + revA + ")"}, nil},
+			[]string{"Stop", "Seg(F[2] " + revA + ")"}, nil},
 		{"reset before the race started", "Q R R*", []string{"Q->R", "R->R", "stopped", "reset"},
-			[]string{"Stop", "Seg([2] " + revA + ")"}, nil},
+			[]string{"Stop", "Seg(F[2] " + revA + ")"}, nil},
 		{"manual stop in a segment", "Q R R*", []string{"Q->R", "R->R", "stopped", "stopped", "phase", "reset"},
-			[]string{"Stop", "Seg([2] " + revA + ")"}, nil},
+			[]string{"Stop", "Seg(F[2] " + revA + ")"}, nil},
 		{"start fails", "Q R R*", []string{"Q->R", "R->R", "stopped", "phase", "reset"},
-			[]string{"Stop", "Seg([2] " + revA + ")"}, errors.New("boom")},
+			[]string{"Stop", "Seg(F[2] " + revA + ")"}, errors.New("boom")},
 		{"no marks", "Q R R", []string{"Q->R", "R->R", "phase", "reset", "stopped"}, []string{}, nil},
 		{"other server", "Q R R*", []string{"Q->R", "R->R", "stopped@B"}, []string{"Stop"}, nil},
 	}

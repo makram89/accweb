@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/assetto-corsa-web/accweb/internal/pkg/event"
 )
@@ -267,8 +268,17 @@ func TestS3_SegmentAccCfg(t *testing.T) {
 		want     func() AccConfigFiles
 	}
 
+	// segment is the expected config: stored sessions [from:to], with a 1 minute Practice in front when the
+	// first one is a race (values written out, not taken from the code under test).
 	segment := func(b AccConfigFiles, from, to int, entries []EntrySettings) AccConfigFiles {
-		b.Event.Sessions = append([]SessionSettings{}, b.Event.Sessions[from:to]...)
+		stored := b.Event.Sessions[from:to]
+		out := []SessionSettings{}
+		if stored[0].SessionType == "R" {
+			out = append(out, SessionSettings{
+				HourOfDay: stored[0].HourOfDay, DayOfWeekend: stored[0].DayOfWeekend,
+				TimeMultiplier: stored[0].TimeMultiplier, SessionType: "P", SessionDurationMinutes: 1})
+		}
+		b.Event.Sessions = append(out, stored...)
 		b.Entrylist.Entries = entries
 		return b
 	}
@@ -332,4 +342,65 @@ func TestS3_SegmentAccCfg(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestS3_SegmentFiller(t *testing.T) {
+	timed := func(layout string) AccConfigFiles {
+		b := baseCfg(layout)
+		for k := range b.Event.Sessions {
+			b.Event.Sessions[k].DayOfWeekend = 1 + k
+			b.Event.Sessions[k].TimeMultiplier = 5 + k
+		}
+		return b
+	}
+
+	t.Run("filler before a race", func(t *testing.T) {
+		got := SegmentAccCfg(timed("Q R R"), 2, 3, nil).Event.Sessions
+		require.Len(t, got, 2)
+		assert.Equal(t, "P", got[0].SessionType)
+		assert.Equal(t, 1, got[0].SessionDurationMinutes)
+		assert.Equal(t, "R", got[1].SessionType)
+	})
+
+	t.Run("filler values come from the first race", func(t *testing.T) {
+		b := timed("Q R P R")
+		got := SegmentAccCfg(b, 1, 4, nil).Event.Sessions
+		require.Len(t, got, 4)
+		race := b.Event.Sessions[1]
+		assert.Equal(t, SessionSettings{HourOfDay: race.HourOfDay, DayOfWeekend: race.DayOfWeekend,
+			TimeMultiplier: race.TimeMultiplier, SessionType: "P", SessionDurationMinutes: 1}, got[0])
+		assert.NotEqual(t, b.Event.Sessions[3].TimeMultiplier, got[0].TimeMultiplier)
+	})
+
+	t.Run("rest segment starting with a race", func(t *testing.T) {
+		got := SegmentAccCfg(timed("Q R R R"), 2, 4, nil).Event.Sessions
+		require.Len(t, got, 3)
+		assert.Equal(t, []string{"P", "R", "R"}, []string{got[0].SessionType, got[1].SessionType, got[2].SessionType})
+	})
+
+	for _, layout := range []string{"P R R", "Q R R"} {
+		t.Run("no filler when the segment starts with "+layout[:1], func(t *testing.T) {
+			b := timed(layout)
+			got := SegmentAccCfg(b, 0, 3, nil).Event.Sessions
+			assert.Equal(t, b.Event.Sessions, got)
+		})
+	}
+
+	t.Run("filler is never a Qualifying", func(t *testing.T) {
+		for _, s := range SegmentAccCfg(timed("Q R"), 1, 2, nil).Event.Sessions {
+			assert.NotEqual(t, "Q", s.SessionType)
+		}
+	})
+
+	t.Run("stored sessions unchanged", func(t *testing.T) {
+		b := timed("Q R R")
+		SegmentAccCfg(b, 2, 3, nil)
+		assert.Equal(t, timed("Q R R"), b)
+	})
+
+	t.Run("forceEntryList stays as stored", func(t *testing.T) {
+		b := baseCfg("Q R R", entry(1, "S1"))
+		got := SegmentAccCfg(b, 2, 3, []GridCar{gc(1, true, "S1")})
+		assert.Equal(t, 0, got.Entrylist.ForceEntryList)
+	})
 }
